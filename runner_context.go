@@ -3,27 +3,36 @@ package san_materialized
 import (
 	"context"
 	"errors"
+	"log/slog"
+
+	"gorm.io/gorm"
 )
 
 type Metric interface {
-	Build(ctx *ComputeContext) error
+	Build(ctx *ComputeContext, ex *MetricExecution) error
 	MetricID() string
 }
 
 type ComputeContext struct {
+	db        *gorm.DB
 	ctx       context.Context
-	stack     *Stack[Metric]
+	stack     *Stack[*MetricExecution]
 	metricMap map[string]Metric
 	Schema    string
 }
 
-func NewComputeContext(ctx context.Context, schema string) *ComputeContext {
+func NewComputeContext(ctx context.Context, schema string, db *gorm.DB) *ComputeContext {
 	return &ComputeContext{
 		ctx:       ctx,
-		stack:     NewStack[Metric](),
+		stack:     NewStack[*MetricExecution](),
 		metricMap: map[string]Metric{},
+		db:        db,
 		Schema:    schema,
 	}
+}
+
+func (c *ComputeContext) DB() *gorm.DB {
+	return c.db
 }
 
 func (c *ComputeContext) Depend(metric Metric) (Metric, error) {
@@ -33,19 +42,19 @@ func (c *ComputeContext) Depend(metric Metric) (Metric, error) {
 		return metric, nil
 	}
 
-	err := metric.Build(c)
+	ex := NewMetricExecution(metric)
+
+	err := metric.Build(c, ex)
 	if err != nil {
 		return nil, err
 	}
 
-	c.stack.Push(metric)
+	c.stack.Push(ex)
 	c.metricMap[id] = metric
 	return metric, err
 }
 
-func Compute(ctx context.Context, schema string, metrics ...Metric) error {
-
-	compute := NewComputeContext(ctx, schema)
+func (c *ComputeContext) Compute(metrics ...Metric) error {
 
 	if len(metrics) == 0 {
 		return errors.New("compute empty metric")
@@ -54,31 +63,35 @@ func Compute(ctx context.Context, schema string, metrics ...Metric) error {
 	// build execution
 	var err error
 	for _, metric := range metrics {
-		compute.stack.Push(metric)
-		err = metric.Build(compute)
+		_, err = c.Depend(metric)
 		if err != nil {
 			return err
 		}
 	}
 
-	return err
-
 	// execution
 Loop:
 	for {
 		select {
-		case <-ctx.Done():
+		case <-c.ctx.Done():
 			break Loop
 		default:
-			metric, ok := compute.stack.Pop()
+			ex, ok := c.stack.Pop()
 			if !ok {
 				break Loop
 			}
 
-			metric.
+			for _, handler := range ex.handlers {
+				err = handler()
+				if err != nil {
+					slog.Error(err.Error(), "metric_name", ex.metricID)
+					return err
+				}
+			}
+
 		}
 	}
 
-}
+	return err
 
-type ReportMetric struct{}
+}

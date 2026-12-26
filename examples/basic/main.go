@@ -6,24 +6,25 @@ import (
 	"github.com/pdcgo/san_materialized"
 )
 
-type AssetMetric struct{}
-
-// MetricID implements [san_materialized.Metric].
-func (a *AssetMetric) MetricID() string {
-	return "materialize_asset_metric"
-}
+type ReadyStockMetric struct{}
 
 // Build implements [san_materialized.Metric].
-func (a *AssetMetric) Build(ctx *san_materialized.ComputeContext) error {
-	panic("unimplemented")
+func (a *ReadyStockMetric) Build(ctx *san_materialized.ComputeContext, ex *san_materialized.MetricExecution) error {
+
+	return nil
+}
+
+// MetricID implements [san_materialized.Metric].
+func (a *ReadyStockMetric) MetricID() string {
+	return "materialize_asset_metric"
 }
 
 func main() {
 	ctx := context.Background()
+	schema := "stat_test"
 
-	err := san_materialized.Compute(ctx, "stat_test",
-		&AssetMetric{},
-	)
+	compute := san_materialized.NewComputeContext(ctx, schema, nil)
+	err := compute.Compute(&ReadyStockMetric{})
 	if err != nil {
 		panic(err)
 	}
